@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>South Africa Rewards — Premium</title>
+<meta name="theme-color" content="#0b6fb0" />
+<meta name="description" content="20-day learning & rewards challenge — premium experience with dark mode, streaks and PWA." />
+
+<!-- React + ReactDOM UMD (production) -->
+<script defer src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+
+<!-- Babel for JSX in-browser (ok para protótipo) -->
+<script defer src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+
+<!-- Tailwind via CDN -->
+<script>
+  window.tailwindConfig = {
+    theme: {
+      extend: {
+        fontFamily: {
+          sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial']
+        },
+        colors: {
+          googleBlue: '#4285F4',
+          googleRed: '#DB4437',
+          googleYellow: '#F4B400',
+          googleGreen: '#0F9D58',
+          money: '#0b6fb0',
+        }
+      }
+    },
+    darkMode: 'class'
+  };
+</script>
+<script src="https://cdn.tailwindcss.com"></script>
+
+<!-- Fonts & icons -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"/>
+
+<!-- PWA manifest (inline simples) -->
+<link rel="manifest" href="data:application/manifest+json,{&quot;name&quot;:&quot;SA Rewards Premium&quot;,&quot;short_name&quot;:&quot;SA Rewards&quot;,&quot;start_url&quot;:&quot;.&quot;,&quot;display&quot;:&quot;standalone&quot;,&quot;background_color&quot;:&quot;#0b6fb0&quot;,&quot;theme_color&quot;:&quot;#0b6fb0&quot;,&quot;icons&quot;:[{&quot;src&quot;:&quot;https://cdn.jsdelivr.net/gh/tailwindlabs/heroicons@main/src/optimized/solid/trophy.svg&quot;,&quot;sizes&quot;:&quot;512x512&quot;,&quot;type&quot;:&quot;image/svg+xml&quot;}]}"/>
+
+<style>
+  :root{
+    --google-blue:#4285F4;
+    --google-red:#DB4437;
+    --google-yellow:#F4B400;
+    --google-green:#0F9D58;
+    --accent-money:#0b6fb0;
+  }
+  html,body,#root { height:100%; }
+  body{
+    -webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;
+  }
+  .card { box-shadow: 0 6px 20px rgba(15,23,42,0.06); border-radius: 14px; }
+  .progress-track { background:#e6eef9; border-radius:999px; height:12px; overflow:hidden; }
+  .progress-fill { height:100%; background:linear-gradient(90deg,var(--accent-money),var(--google-green)); transition:width .6s ease; }
+  .popup { position:fixed; right:20px; bottom:20px; background:linear-gradient(180deg,#ffffff, #f0fbff); border-left:4px solid var(--google-green); padding:12px 16px; border-radius:10px; box-shadow: 0 8px 30px rgba(15,23,42,0.12); }
+  .modal-backdrop{ background: rgba(2,6,23,0.5); }
+  .btn-google{ background:var(--google-blue); color:white; }
+  .btn-money{ background:var(--accent-money); color:white; }
+  .badge{ background:linear-gradient(90deg,var(--google-blue),var(--google-green)); color:white; padding:6px 10px; border-radius:999px; font-weight:600; }
+  .fade-in { animation: fadeIn .35s ease both; }
+  @keyframes fadeIn { from{ opacity:0; transform: translateY(6px);} to{ opacity:1; transform: translateY(0);} }
+  .pop-in { animation: popIn .38s cubic-bezier(.2,.8,.2,1); }
+  @keyframes popIn { 0% { transform: scale(.9); opacity:0 } 60% { transform: scale(1.03); opacity:1 } 100%{ transform:scale(1) } }
+  .focus-ring:focus { outline: 2px solid #0b6fb0; outline-offset: 2px; }
+  .dark .card { box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+  .dark .popup { background: linear-gradient(180deg, #0b1220, #0b1a24); color: #e5e7eb; border-left-color: #22c55e; }
+</style>
+</head>
+<body class="h-full bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+<div id="root" class="h-full"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo, useRef } = React;
+
+/* ---------- Helpers ---------- */
+const LS = {
+  get(k, d=null){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ localStorage.setItem(k, JSON.stringify(v)); }
+};
+
+const DAYS = 20;
+const STAGES_PER_DAY = 5;
+const QUESTIONS_PER_STAGE = 5;
+const MIN_WITHDRAW = 1000;
+const REWARD_PER_QUESTION = 2;
+
+function now(){ return Date.now(); }
+function add24h(ts){ return ts + 24*60*60*1000; }
+function msToHMS(ms){
+  if(ms <= 0) return {h:0,m:0,s:0};
+  const s = Math.floor(ms/1000);
+  const h = Math.floor(s/3600);
+  const m = Math.floor((s%3600)/60);
+  const r = s%60;
+  return {h,m,s:r};
+}
+
+/* ---------- Questions ---------- */
+function shuffle(arr){
+  const a = arr.slice();
+  for(let i=a.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [a[i],a[j]]=[a[j],a[i]];
+  }
+  return a;
+}
+function generateSAQuestions(){
+  const cities = ["Cape Town","Johannesburg","Pretoria","Durban","Port Elizabeth","Bloemfontein","Polokwane","Nelspruit"];
+  const templates = [
+    () => ({ type:'mc', question:`Which city is known for Table Mountain?`, options: ["Johannesburg","Cape Town","Pretoria","Durban"] }),
+    () => ({ type:'mc', question:`What is the currency of South Africa?`, options: ["Rand","Dollar","Pound","Euro"] }),
+    () => ({ type:'short', question:`Name one traditional South African food (e.g. biltong).` }),
+    () => ({ type:'mc', question:`Which language is widely spoken in the Western Cape?`, options: ["Zulu","Afrikaans","Xhosa","Venda"] }),
+    () => ({ type:'mc', question:`Which national park is famous for big five safaris?`, options: ["Kruger National Park","Table Mountain NP","Karoo NP","Golden Gate Highlands NP"] }),
+    () => ({ type:'short', question:`Name one iconic South African leader (e.g. Nelson Mandela).` }),
+    () => ({ type:'mc', question:`What sport is South Africa historically strong in?`, options: ["Rugby","Basketball","Baseball","Ice Hockey"] }),
+    () => ({ type:'short', question:`Write one famous South African city other than Cape Town or Johannesburg.` }),
+    () => ({ type:'mc', question:`Which animal is native and iconic to South Africa?`, options: ["Kangaroo","Panda","Elephant","Polar Bear"] }),
+    () => ({ type:'short', question:`Write a cultural festival or event you may find in South Africa.` }),
+  ];
+  const qs = [];
+  for(let i=0;i<100;i++){
+    const base = templates[i % templates.length]();
+    if(base.type==='mc'){
+      let opts = base.options.slice();
+      if(Math.random() > 0.6){ opts[2] = cities[(i+2)%cities.length]; }
+      const q = base.question.replace(/\?$/,'') + `? (Q${i+1})`;
+      qs.push({ id:i+1, type:'mc', question:q, options: shuffle(opts) });
+    } else {
+      const q = base.question.replace(/\.$/,'') + ` (Q${i+1})`;
+      qs.push({ id:i+1, type:'short', question:q, placeholder:'Your answer...' });
+    }
+  }
+  return qs;
+}
+const ALL_QUESTIONS = generateSAQuestions();
+function buildSchedule(){
+  const schedule = [];
+  const qShuffled = shuffle(ALL_QUESTIONS);
+  let pointer = 0;
+  for(let day=1; day<=DAYS; day++){
+    const dayStages = [];
+    for(let s=1; s<=STAGES_PER_DAY; s++){
+      const stageQuestions = qShuffled.slice(pointer, pointer + QUESTIONS_PER_STAGE);
+      pointer += QUESTIONS_PER_STAGE;
+      dayStages.push({
+        day,
+        stage: s,
+        id: `d${day}s${s}`,
+        title: `Stage ${s}`,
+        questions: stageQuestions.map(q => ({ ...q }))
+      });
+    }
+    schedule.push(dayStages);
+  }
+  return schedule;
+}
+const SCHEDULE = buildSchedule();
+
+/* ---------- Components ---------- */
+function AuthForm({ onLogin }){
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  return (
+    <div className="max-w-md mx-auto card bg-white dark:bg-slate-800 p-6 fade-in" role="dialog" aria-labelledby="login-title">
+      <h2 id="login-title" className="text-xl font-semibold mb-2">Welcome to SA Rewards — Premium</h2>
+      <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">Sign in to continue your 20-day challenge.</p>
+      <label className="text-xs text-slate-500 dark:text-slate-400">Email</label>
+      <input className="w-full mt-1 mb-3 px-3 py-2 rounded bg-slate-50 dark:bg-slate-700 focus-ring" type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" />
+      <label className="text-xs text-slate-500 dark:text-slate-400">Password</label>
+      <input className="w-full mt-1 mb-4 px-3 py-2 rounded bg-slate-50 dark:bg-slate-700 focus-ring" type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••" />
+      <button className="w-full py-2 rounded btn-google hover:opacity-90 focus-ring" onClick={()=>onLogin(email, password)}>
+        Continue
+      </button>
+      <div className="text-xs text-slate-500 dark:text-slate-400 mt-3">By continuing you agree this is a learning simulation; withdrawals are simulated for demo.</div>
+    </div>
+  );
+}
+
+function StageModal({ stage, qIndex, answersDraft, onAnswer, onSubmit, onClose }){
+  const q = stage.questions[qIndex];
+  const isMC = q.type === 'mc';
+  const value = answersDraft[q.id] ?? (isMC ? '' : '');
+  const closeBtnRef = useRef(null);
+  useEffect(()=>{ closeBtnRef.current?.focus(); },[]);
+  return (
+    <div className="fixed inset-0 modal-backdrop flex items-center justify-center z-50" role="dialog" aria-labelledby="stage-title">
+      <div className="bg-white dark:bg-slate-800 p-6 rounded-lg w-full max-w-xl pop-in">
+        <div className="flex items-center justify-between mb-2">
+          <h3 id="stage-title" className="text-lg font-semibold">{stage.title} • Question {qIndex+1}/{stage.questions.length}</h3>
+          <button ref={closeBtnRef} className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-700 focus-ring" onClick={onClose} aria-label="Close stage">
+            <i className="fa fa-times"></i>
+          </button>
+        </div>
+        <div className="text-slate-700 dark:text-slate-200 mb-3">{q.question}</div>
+
+        {isMC ? (
+          <div className="grid gap-2">
+            {q.options.map(opt => {
+              const id = `q${q.id}-${opt}`;
+              return (
+                <label key={opt} htmlFor={id} className={`flex items-center gap-3 p-2 rounded border cursor-pointer ${value===opt ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20' : 'border-slate-200 dark:border-slate-700'}`}>
+                  <input id={id} type="radio" name={`q${q.id}`} value={opt} checked={value===opt} onChange={()=>onAnswer(opt)} />
+                  <span>{opt}</span>
+                </label>
+              );
+            })}
+          </div>
+        ) : (
+          <textarea className="w-full min-h-[110px] p-3 rounded border bg-slate-50 dark:bg-slate-700 border-slate-200 dark:border-slate-700 focus-ring" placeholder={q.placeholder || 'Your answer...'} value={value} onChange={e=>onAnswer(e.target.value)} />
+        )}
+
+        <div className="flex items-center justify-between mt-4">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Reward per question: <span className="font-semibold">${REWARD_PER_QUESTION}</span></div>
+          <button className="px-4 py-2 rounded btn-money hover:opacity-90 focus-ring" onClick={onSubmit}>
+            {qIndex === stage.questions.length - 1 ? 'Finish Stage' : 'Submit & Next'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BankForm({ balance, bankInfo, setBankInfo, onCancel, onSubmit }){
+  const [error, setError] = useState('');
+  const [processing, setProcessing] = useState(false);
+  function validate(val){
+    if(!val || val.length < 10) return 'Please enter valid bank details (min 10 chars).';
+    if(/<|>|script/i.test(val)) return 'Invalid characters.';
+    return '';
+  }
+  async function handleSubmit(){
+    const e = validate(bankInfo);
+    if(e){ setError(e); return; }
+    setProcessing(true);
+    await new Promise(r=>setTimeout(r, 700));
+    onSubmit(bankInfo);
+    setProcessing(false);
+  }
+  return (
+    <div className="fixed inset-0 modal-backdrop flex items-center justify-center z-50">
+      <div className="bg-white dark:bg-slate-800 p-6 rounded-lg w-full max-w-md pop-in">
+        <h3 className="text-lg font-semibold mb-3">Withdrawal details</h3>
+        <div className="text-sm text-slate-600 dark:text-slate-300 mb-3">Your balance: <strong>${balance.toFixed(2)}</strong></div>
+        <label className="text-xs text-slate-500 dark:text-slate-400">Bank details (account, bank name, SWIFT/IBAN)</label>
+        <textarea className="w-full mt-1 p-3 rounded border bg-slate-50 dark:bg-slate-700 border-slate-200 dark:border-slate-700 focus-ring" value={bankInfo} onChange={e=>{ setBankInfo(e.target.value); setError(''); }} placeholder="e.g. Account 123456, FNB, SWIFT FIRNZAJJ" />
+        {error && <div className="mt-2 text-xs text-red-600">{error}</div>}
+        <div className="flex items-center justify-end gap-2 mt-4">
+          <button className="px-3 py-2 rounded bg-slate-100 dark:bg-slate-700 focus-ring" onClick={onCancel} disabled={processing}>Cancel</button>
+          <button className="px-3 py-2 rounded btn-money hover:opacity-90 focus-ring disabled:opacity-60" onClick={handleSubmit} disabled={processing}>
+            {processing ? 'Submitting...' : 'Submit request'}
+          </button>
+        </div>
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-3">Note: This is a demo; requests are stored locally only.</div>
+      </div>
+    </div>
+  );
+}
+
+function DarkModeToggle(){
+  const [isDark, setIsDark] = useState(LS.get('darkMode', false));
+  useEffect(()=>{
+    const root = document.documentElement;
+    if(isDark) root.classList.add('dark'); else root.classList.remove('dark');
+    LS.set('darkMode', isDark);
+  },[isDark]);
+  return (
+    <button className="px-3 py-2 rounded bg-slate-100 dark:bg-slate-700 focus-ring" onClick={()=>setIsDark(v=>!v)} aria-label="Toggle dark mode">
+      <i className={`fa ${isDark ? 'fa-moon' : 'fa-sun'}`}></i>
+    </button>
+  );
+}
+
+/* ---------- App ---------- */
+function App(){
+  const [user, setUser] = useState(LS.get('user', null));
+  const [balance, setBalance] = useState(LS.get('balance', 0));
+  const [dayIndex, setDayIndex] = useState(LS.get('dayIndex', 0)); // 0..19
+  const [completed, setCompleted] = useState(LS.get('completed', {})); // { dayIndex: { stageId: [qIds] } }
+  const [lastDayCompleteAt, setLastDayCompleteAt] = useState(LS.get('lastDayCompleteAt', null));
+  const [activeStage, setActiveStage] = useState(null);
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
+  const [answersDraft, setAnswersDraft] = useState(LS.get('answersDraft', {}));
+  const [popup, setPopup] = useState(null); // {type: 'money'|'info'|'error', text}
+  const [showBankForm, setShowBankForm] = useState(false);
+  const [bankInfo, setBankInfo] = useState(LS.get('bankInfo',''));
+  const [badges, setBadges] = useState(LS.get('badges', []));
+  const [streak, setStreak] = useState(LS.get('streak', 0));
+  const [lastPlayDate, setLastPlayDate] = useState(LS.get('lastPlayDate', null));
+  const [nowTs, setNowTs] = useState(now());
+
+  useEffect(()=>{ const t = setInterval(()=>setNowTs(now()), 1000); return ()=>clearInterval(t); },[]);
+
+  useEffect(()=>LS.set('user', user), [user]);
+  useEffect(()=>LS.set('balance', balance), [balance]);
+  useEffect(()=>LS.set('dayIndex', dayIndex), [dayIndex]);
+  useEffect(()=>LS.set('completed', completed), [completed]);
+  useEffect(()=>LS.set('lastDayCompleteAt', lastDayCompleteAt), [lastDayCompleteAt]);
+  useEffect(()=>LS.set('answersDraft', answersDraft), [answersDraft]);
+  useEffect(()=>LS.set('bankInfo', bankInfo), [bankInfo]);
+  useEffect(()=>LS.set('badges', badges), [badges]);
+  useEffect(()=>LS.set('streak', streak), [streak]);
+  useEffect(()=>LS.set('lastPlayDate', lastPlayDate), [lastPlayDate]);
+
+  // streak calculation (daily login)
+  useEffect(()=>{
+    if(!user) return;
+    const today = new Date().toDateString();
+    if(lastPlayDate !== today){
+      // if last play was yesterday -> +1, else reset to 1
+      const yesterday = new Date(Date.now() - 24*60*60*1000).toDateString();
+      setStreak(prev => (lastPlayDate === yesterday ? prev + 1 : 1));
+      setLastPlayDate(today);
+    }
+  }, [user]);
+
+  const daySchedule = SCHEDULE[dayIndex];
+
+  const dayCompletedFlag = useMemo(()=>{
+    const dayMap = completed[dayIndex] || {};
+    return daySchedule?.every(s => (dayMap[s.id]?.length || 0) >= QUESTIONS_PER_STAGE) || false;
+  }, [completed, dayIndex]);
+
+  // if finished today, set completion timestamp
+  useEffect(()=>{
+    if(dayCompletedFlag){
+      if(!lastDayCompleteAt){ setLastDayCompleteAt(now()); }
+    }
+  }, [dayCompletedFlag]);
+
+  const unlockAt = lastDayCompleteAt ? add24h(lastDayCompleteAt) : null;
+  const nextDayLocked = !!(unlockAt && nowTs < unlockAt && dayCompletedFlag);
+  const remainingMs = nextDayLocked ? (unlockAt - nowTs) : 0;
+  const remaining = msToHMS(remainingMs);
+
+  function toast(text, kind='info'){
+    setPopup({type: kind, text});
+    setTimeout(()=>setPopup(null), 2600);
+  }
+
+  function login(email, password){
+    if(!email || !password){ toast('Fill both email and password','error'); return; }
+    const u = { email, name: email.split('@')[0] || 'user' };
+    setUser(u);
+    toast(`Welcome back, ${u.name}!`, 'info');
+  }
+  function logout(){
+    if(!confirm('Log out? Your progress remains saved locally.')) return;
+    setUser(null);
+    toast('Logged out', 'info');
+  }
+
+  function openStage(stageIndex){
+    if(!daySchedule) return;
+    const stage = daySchedule[stageIndex];
+    const stageId = stage.id;
+    const answered = (completed[dayIndex]?.[stageId] || []);
+    if(answered.length >= QUESTIONS_PER_STAGE){
+      toast('Stage already completed', 'info');
+      return;
+    }
+    setActiveStage({dayIndex, stageIndex});
+    setActiveQuestionIndex(0);
+  }
+
+  function answerCurrent(value){
+    if(!activeStage) return;
+    const stage = SCHEDULE[activeStage.dayIndex][activeStage.stageIndex];
+    const q = stage.questions[activeQuestionIndex];
+    setAnswersDraft(prev => ({ ...prev, [q.id]: value }));
+  }
+
+  function submitCurrent(){
+    if(!activeStage) return;
+    const stage = SCHEDULE[activeStage.dayIndex][activeStage.stageIndex];
+    const q = stage.questions[activeQuestionIndex];
+    const ans = answersDraft[q.id];
+    if(ans === undefined || ans === null || String(ans).trim()===''){
+      toast('Please answer the question before continuing','error');
+      return;
+    }
+
+    setBalance(prev => +(prev + REWARD_PER_QUESTION).toFixed(2));
+    setCompleted(prev=>{
+      const curr = {...prev};
+      const stageId = stage.id;
+      const dayMap = curr[activeStage.dayIndex] ? {...curr[activeStage.dayIndex]} : {};
+      const arr = dayMap[stageId] ? [...new Set([...dayMap[stageId], q.id])] : [q.id];
+      dayMap[stageId] = arr;
+      curr[activeStage.dayIndex] = dayMap;
+      return curr;
+    });
+
+    const isLast = activeQuestionIndex >= stage.questions.length - 1;
+    if(!isLast){
+      setActiveQuestionIndex(i => i + 1);
+      toast(`+$${REWARD_PER_QUESTION} added`, 'money');
+    } else {
+      setPopup({type:'money', text:`Stage complete! You've earned $${(QUESTIONS_PER_STAGE*REWARD_PER_QUESTION)}.`});
+      setBadges(prev => (prev.includes(stage.id) ? prev : [...prev, stage.id]));
+      setTimeout(()=>{
+        setActiveStage(null);
+        setTimeout(()=>setPopup(null), 2000);
+        if(!dayCompletedFlag){
+          toast(`+$${QUESTIONS_PER_STAGE*REWARD_PER_QUESTION} added`, 'money');
+        } else {
+          toast(`Day ${dayIndex+1} complete! Next day unlocks in 24 hours.`, 'info');
+        }
+      }, 700);
+    }
+  }
+
+  function gotoPrevDay(){
+    setDayIndex(i => Math.max(0, i-1));
+  }
+  function gotoNextDay(){
+    if(dayIndex >= DAYS-1) return;
+    if(dayCompletedFlag && nextDayLocked){
+      toast(`Next day unlocks in ${remaining.h}h ${remaining.m}m ${remaining.s}s`, 'info');
+      return;
+    }
+    // permit next if today not completed (user can preview) or unlocked
+    setDayIndex(i => Math.min(DAYS-1, i+1));
+  }
+
+  function attemptWithdraw(){
+    if(balance < MIN_WITHDRAW){
+      toast(`You need $${MIN_WITHDRAW} to withdraw.`, 'error');
+      return;
+    }
+    setShowBankForm(true);
+  }
+  function submitWithdrawal(bankData){
+    const reqs = LS.get('withdrawRequests', []);
+    const record = { bankData, amount: balance, date: new Date().toISOString(), user: user?.email || 'anonymous' };
+    LS.set('withdrawRequests', [record, ...reqs]);
+    setBalance(0);
+    setShowBankForm(false);
+    toast('Withdrawal request submitted (simulated).', 'info');
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto p-6">
+      {/* Header */}
+      <header className="flex items-center justify-between mb-6">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-lg flex items-center justify-center card" style={{background:'linear-gradient(90deg,var(--google-blue),var(--google-green))', color:'#fff', fontWeight:800}}>
+            SA
+          </div>
+          <div>
+            <div className="text-lg font-semibold">South Africa Rewards <span className="ml-2 align-middle badge text-xs px-2 py-0.5">Premium</span></div>
+            <div className="text-sm text-slate-500 dark:text-slate-400">20-day learning & rewards challenge — English</div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <DarkModeToggle />
+          <div className="text-right">
+            <div className="text-sm text-slate-500 dark:text-slate-400">Balance</div>
+            <div className="text-2xl font-bold text-[color:var(--accent-money)]">${balance.toFixed(2)}</div>
+          </div>
+          {user ? (
+            <div className="flex items-center gap-2">
+              <div className="text-sm text-slate-600 dark:text-slate-300">{user.name}</div>
+              <button onClick={logout} className="px-3 py-2 rounded bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 focus-ring">Logout</button>
+            </div>
+          ): null}
+        </div>
+      </header>
+
+      {/* Main content */}
+      {!user ? (
+        <AuthForm onLogin={login} />
+      ) : (
+        <main className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <section className="lg:col-span-2 space-y-4">
+            {/* Day header + nav */}
+            <div className="card p-4 bg-white dark:bg-slate-800">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm text-slate-600 dark:text-slate-300">Current Day</div>
+                  <div className="text-lg font-semibold">Day {dayIndex + 1} / {DAYS}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-700 focus-ring" onClick={gotoPrevDay} disabled={dayIndex===0}><i className="fa fa-chevron-left"></i></button>
+                  <button className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-700 focus-ring disabled:opacity-60" onClick={gotoNextDay} disabled={dayIndex>=DAYS-1 || (dayCompletedFlag && nextDayLocked)}><i className="fa fa-chevron-right"></i></button>
+                </div>
+              </div>
+
+              {/* Countdown if locked */}
+              {dayCompletedFlag && nextDayLocked && (
+                <div className="mt-3 text-sm text-amber-700 dark:text-amber-300">
+                  Next day unlocks in {remaining.h}h {remaining.m}m {remaining.s}s
+                </div>
+              )}
+
+              {/* Stage progress */}
+              <div className="mt-4 grid grid-cols-5 gap-3">
+                {daySchedule.map((stage, idx) => {
+                  const answered = (completed[dayIndex]?.[stage.id] || []);
+                  const pct = Math.round((answered.length / QUESTIONS_PER_STAGE) * 100);
+                  return (
+                    <div key={stage.id} className={`p-3 rounded-lg ${answered.length >= QUESTIONS_PER_STAGE ? 'bg-slate-50 dark:bg-slate-700/40' : 'bg-white dark:bg-slate-800'} card`}>
+                      <div className="text-sm font-medium">{stage.title}</div>
+                      <div className="mt-2 progress-track bg-slate-100 dark:bg-slate-700 rounded-full h-2">
+                        <div className="progress-fill" style={{width:`${pct}%`, background:'linear-gradient(90deg,var(--accent-money),var(--google-green))'}} />
+                      </div>
+                      <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 flex justify-between items-center">
+                        <span>{answered.length}/{QUESTIONS_PER_STAGE} answered</span>
+                        <button onClick={() => openStage(idx)} className="text-xs px-2 py-1 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-200">Open</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Stages list */}
+            <div className="card p-4 bg-white dark:bg-slate-800">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-lg font-semibold">Today's Stages</div>
+                  <div className="text-sm text-slate-500 dark:text-slate-400">Complete all 5 stages to finish the day and unlock tomorrow (24h lock).</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-sm text-slate-600 dark:text-slate-300">Daily target: <span className="font-semibold">$50</span></div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Streak: <span className="font-semibold">{streak} day{streak===1?'':'s'}</span></div>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3">
+                {daySchedule.map((stage, idx) => {
+                  const answered = (completed[dayIndex]?.[stage.id] || []);
+                  const completedFlag = answered.length >= QUESTIONS_PER_STAGE;
+                  return (
+                    <div key={stage.id} className="flex items-center justify-between p-3 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                      <div>
+                        <div className="font-medium">{stage.title}</div>
+                        <div className="text-sm text-slate-500 dark:text-slate-400">{completedFlag ? 'Completed' : `${answered.length}/${QUESTIONS_PER_STAGE} answered`}</div>
+                      </div>
+                      <div className="flex gap-2 items-center">
+                        {completedFlag ? <div className="text-sm text-green-600 dark:text-green-400 font-semibold">+${QUESTIONS_PER_STAGE*REWARD_PER_QUESTION}</div> : <button onClick={()=>openStage(idx)} className="px-3 py-2 rounded btn-google hover:opacity-90 text-white focus-ring">Start</button>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Badges */}
+            <div className="card p-4 bg-white dark:bg-slate-800">
+              <h3 className="font-semibold">Badges & Achievements</h3>
+              <div className="mt-3 flex gap-3 flex-wrap">
+                {badges.length===0 ? <div className="text-sm text-slate-500 dark:text-slate-400">No badges yet — complete a stage to earn one.</div> : badges.map(b=>(
+                  <div key={b} className="px-3 py-1 rounded bg-gradient-to-r from-blue-400 to-teal-400 text-white text-sm shadow">{b}</div>
+                ))}
+              </div>
+              <div className="mt-4 text-sm text-slate-600 dark:text-slate-300">Tip: Answer honestly and enjoy reading facts — the app rewards learning.</div>
+            </div>
+          </section>
+
+          {/* Right column */}
+          <aside className="space-y-4">
+            <div className="card p-4 bg-white dark:bg-slate-800">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm text-slate-500 dark:text-slate-400">Progress to withdrawal</div>
+                  <div className="text-lg font-semibold">${balance.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">Min</div>
+                  <div className="text-md font-semibold">${MIN_WITHDRAW}</div>
+                </div>
+              </div>
+              <div className="mt-4">
+                <div className="progress-track bg-slate-100 dark:bg-slate-700 rounded-full h-3">
+                  <div className="progress-fill" style={{width:`${Math.min((balance/MIN_WITHDRAW)*100, 100)}%`, background:'linear-gradient(90deg,var(--accent-money),var(--google-green))'}}/>
+                </div>
+                <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">{Math.min(((balance/MIN_WITHDRAW)*100),100).toFixed(0)}% to withdraw</div>
+              </div>
+              <div className="mt-4">
+                <button onClick={attemptWithdraw} className={`w-full py-2 rounded focus-ring ${balance>=MIN_WITHDRAW ? 'btn-money' : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'}`}>{balance>=MIN_WITHDRAW ? 'Withdraw' : 'Withdraw (locked)'}</button>
+              </div>
+            </div>
+
+            <div className="card p-4 bg-white dark:bg-slate-800">
+              <div className="text-sm text-slate-500 dark:text-slate-400">Schedule</div>
+              <div className="mt-3 text-sm">
+                <div>Day: <span className="font-semibold">{dayIndex+1} / {DAYS}</span></div>
+                {dayCompletedFlag ? (
+                  <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    {nextDayLocked ? (
+                      <>Next day unlocks in {remaining.h}h {remaining.m}m {remaining.s}s</>
+                    ) : (
+                      <>Next day is unlocked.</>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">Complete all 5 stages to start the 24h unlock.</div>
+                )}
+                {lastDayCompleteAt && (
+                  <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">Last day completed at: {new Date(lastDayCompleteAt).toLocaleString()}</div>
+                )}
+              </div>
+            </div>
+
+            <div className="card p-4 bg-white dark:bg-slate-800">
+              <div className="text-sm text-slate-600 dark:text-slate-300">Quick actions</div>
+              <div className="mt-3 flex flex-col gap-2">
+                <button className="px-3 py-2 rounded btn-google text-white focus-ring" onClick={()=>{ toast('Learn more (demo)','info') }}>Learn more</button>
+                <button className="px-3 py-2 rounded bg-slate-100 dark:bg-slate-700 focus-ring" onClick={()=>{ LS.set('DEBUG_SCHEDULE', SCHEDULE); toast('Schedule exported to localStorage DEBUG_SCHEDULE','info'); }}>Export schedule (debug)</button>
+              </div>
+            </div>
+          </aside>
+        </main>
+      )}
+
+      {/* Active Stage modal */}
+      {activeStage && (
+        <StageModal
+          stage = { SCHEDULE[activeStage.dayIndex][activeStage.stageIndex] }
+          qIndex = { activeQuestionIndex }
+          answersDraft = { answersDraft }
+          onAnswer = { answerCurrent }
+          onSubmit = { submitCurrent }
+          onClose = { () => { setActiveStage(null); } }
+        />
+      )}
+
+      {/* Bank form */}
+      {showBankForm && (
+        <BankForm
+          balance={balance}
+          bankInfo={bankInfo}
+          setBankInfo={setBankInfo}
+          onCancel={()=>setShowBankForm(false)}
+          onSubmit={submitWithdrawal}
+        />
+      )}
+
+      {/* popup */}
+      {popup && (
+        <div className="popup fade-in z-50" role="status" aria-live="polite">
+          <div className="flex items-center gap-2">
+            <i className={`fa ${popup.type==='money' ? 'fa-coins text-amber-500' : (popup.type==='error' ? 'fa-circle-exclamation text-red-500' : 'fa-circle-info text-sky-500')}`}></i>
+            <span>{popup.text}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* Mount */
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+
+/* PWA service worker (very simples) */
+if('serviceWorker' in navigator){
+  const swBlob = new Blob([`
+    self.addEventListener('install', e => { self.skipWaiting(); });
+    self.addEventListener('activate', e => { self.clients.claim(); });
+    self.addEventListener('fetch', e => {
+      e.respondWith((async ()=>{
+        try { return await fetch(e.request); }
+        catch(e2){ return new Response('Offline', {status:200, headers:{'Content-Type':'text/plain'}}); }
+      })());
+    });
+  `], { type: 'application/javascript' });
+  const swUrl = URL.createObjectURL(swBlob);
+  navigator.serviceWorker.register(swUrl).catch(()=>{});
+}
+</script>
+</body>
+</html>
